@@ -546,6 +546,10 @@ int main(int argc, char *argv[])
     if (argc > 1 && strcmp(argv[1], "verify") == 0)
         return verify_command(argc, argv);
 
+    // prismafs discard - delete session directory on disk permanently
+    if (argc > 1 && strcmp(argv[1], "discard") == 0)
+        return discard_command(argc, argv);
+
     // POSIX version flag
     if (argc > 1 && (strcmp(argv[1], "-v") == 0 
         || strcmp(argv[1], "-V") == 0)) {
@@ -565,6 +569,7 @@ int main(int argc, char *argv[])
                "       prismafs keygen\n"
                "       prismafs sign <session-dir>\n"
                "       prismafs verify <session-dir> [-k <pubkey-file>]\n"
+               "       prismafs discard [-y] <session-dir>\n"
                "       prismafs -v\n"
                "\n"
                "Options:\n"
@@ -631,6 +636,7 @@ int main(int argc, char *argv[])
     // give session a name & description on first time when mounted, later
     // mounts use existing manifest
     write_session_manifest(session_name, session_desc);
+    session_setmnt(fuse_argv[fuse_argc - 1]);
 
     int ret = fuse_main(fuse_argc, fuse_argv, &myfs_oper, NULL);
     free(fuse_argv);

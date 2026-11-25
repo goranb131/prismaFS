@@ -424,6 +424,7 @@ int shell_command(int argc, char **argv)
 
     // session gets name/description on first mount, used on later runs
     write_session_manifest(session_name, session_desc);
+    session_setmnt(mnt);
 
     char dispname[256];
     shnm(session_name, dispname);

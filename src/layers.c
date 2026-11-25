@@ -214,6 +214,61 @@ int write_session_manifest(const char *name, const char *description)
     return 0;
 }
 
+// update/add "mountpoint" line in session manifest
+//
+// - preserve every other line name/created/description/base/signature...
+// - called after success mount so that prismafs-tui knows which sessions
+// are currently mounted. 
+int session_setmnt(const char *mountpoint)
+{
+    char manifest_path[PATH_MAX];
+
+    if (session_manifest_path(session_path, manifest_path) != 0)
+        return -1;
+
+    char lines[64][PATH_MAX + 16];
+    int nlines = 0;
+    int replaced = 0;
+
+    FILE *f = fopen(manifest_path, "r");
+
+    if (f) 
+    {
+        while (nlines < 64 && fgets(lines[nlines], sizeof(lines[nlines]), f)) 
+        {
+            if (strncmp(lines[nlines], "mountpoint ", 11) == 0) 
+            {
+                snprintf(lines[nlines], sizeof(lines[nlines]), "mountpoint %s\n", mountpoint);
+
+                replaced = 1;
+            }
+
+            nlines++;
+        }
+
+        fclose(f);
+    }
+
+    if (!replaced && nlines < 64)
+        snprintf( lines[nlines++]
+                , sizeof(lines[0])
+                , "mountpoint %s\n"
+                , mountpoint
+                );
+
+    FILE *out = fopen(manifest_path, "w");
+
+    if (!out)
+        return -1;
+
+    for (int i = 0; i < nlines; i++)
+        fputs(lines[i], out);
+
+    fclose(out);
+
+    return 0;
+}
+
 
 /* 
 -------------------------------------------------

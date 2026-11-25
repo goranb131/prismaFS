@@ -122,6 +122,7 @@ int  expand_tilde(const char *in, char *out, size_t outsz);
 int  mkdir_p(const char *path, mode_t mode);
 int  session_manifest_path(const char *session_dir, char out[PATH_MAX]);
 int  write_session_manifest(const char *name, const char *description);
+int  session_setmnt(const char *mountpoint);
 int  configure_layers(const char *config_path);
 int  prismafs_fuse_foreground(const char *mountpoint);
 int  ns_command(int argc, char **argv);
@@ -133,6 +134,7 @@ int  replay_command(int argc, char **argv);
 int  keygen_command(int argc, char **argv);
 int  sign_command(int argc, char **argv);
 int  verify_command(int argc, char **argv);
+int  discard_command(int argc, char **argv);
 
 /* -------------------------------------------------------------
    FUSE operation signatures (differences FUSE2(macOS) vs FUSE3(Linux)

@@ -400,6 +400,7 @@ int ns_command(int argc, char **argv)
     // give this session a name/description the first time its used, later
     // runs against the same session dir just leave the manifest as it is
     write_session_manifest(session_name, session_desc);
+    session_setmnt(cover);
 
     // tmpl is where FUSE mount is temporarily before its binded
     char tmpl[PATH_MAX];
