@@ -1,5 +1,6 @@
 /prismafs
 /prismafs-static-linux
+/prismafs-tui
 *.o
 *.dSYM/
 .DS_Store

@@ -30,11 +30,21 @@ SODIUM_CFLAGS := $(shell pkg-config --cflags libsodium 2>/dev/null)
 SODIUM_LIBS := $(shell pkg-config --libs libsodium 2>/dev/null)
 SODIUM_MISSING_MSG := libsodium not found by pkg-config. Install libsodium and its development headers
 
+# ncurses - prismafs-tui session browser (not for main binary)
+NCURSES_CFLAGS := $(shell pkg-config --cflags ncurses 2>/dev/null)
+NCURSES_LIBS := $(shell pkg-config --libs ncurses 2>/dev/null)
+ifeq ($(NCURSES_LIBS),)
+NCURSES_LIBS := -lncurses
+endif
+NCURSES_MISSING_MSG := ncurses development headers not found. Install ncurses (e.g. libncurses-dev / ncurses-devel)
+
 # binary name
 TARGET = prismafs
+TUI_TARGET = prismafs-tui
 
-# source files
-SRC = $(wildcard src/*.c)
+# source files - tui.c has own main(), it builds on its own as prismafs-tui
+SRC = $(filter-out src/tui.c,$(wildcard src/*.c))
+TUI_SRC = src/tui.c src/layers.c src/diff.c src/export.c src/discard.c
 
 # install dirs
 PREFIX ?= /usr/local
@@ -79,9 +89,35 @@ uninstall:
 	@rm -f $(MANDIR)/$(notdir $(MANPAGE))
 	@echo "Uninstallation complete."
 
+# prismafs-tui - ncurses session browser. Separate target, not included in
+# "all"/"install" to avoid hard ncurses dependency
+tui: $(TUI_TARGET)
+
+$(TUI_TARGET): $(TUI_SRC)
+	@printf '#include <ncurses.h>\nint main(void){return 0;}\n' > /tmp/prismafs-tui-check.c; \
+	if ! $(CC) $(NCURSES_CFLAGS) -o /tmp/prismafs-tui-check /tmp/prismafs-tui-check.c $(NCURSES_LIBS) >/dev/null 2>&1; then \
+		rm -f /tmp/prismafs-tui-check.c /tmp/prismafs-tui-check; \
+		echo "Error: $(NCURSES_MISSING_MSG)" >&2; \
+		exit 1; \
+	fi; \
+	rm -f /tmp/prismafs-tui-check.c /tmp/prismafs-tui-check
+	$(CC) $(CFLAGS) $(FUSE_CFLAGS) $(NCURSES_CFLAGS) -o $(TUI_TARGET) $(TUI_SRC) $(NCURSES_LIBS)
+	@echo "Build complete: $(TUI_TARGET)"
+
+install-tui: $(TUI_TARGET)
+	@echo "Installing $(TUI_TARGET) to $(BINDIR)..."
+	@mkdir -p $(BINDIR)
+	@install -m 755 $(TUI_TARGET) $(BINDIR)/$(TUI_TARGET)
+	@echo "Installation complete."
+
+uninstall-tui:
+	@echo "Removing $(TUI_TARGET) from $(BINDIR)..."
+	@rm -f $(BINDIR)/$(TUI_TARGET)
+	@echo "Uninstallation complete."
+
 # clean up build artifacts
 clean:
-	rm -f $(TARGET) $(TARGET)-static-linux
+	rm -f $(TARGET) $(TARGET)-static-linux $(TUI_TARGET)
 	@echo "Cleaned up build files."
 
 # static-libfuse3 Linux build, avoid depending on the host libfuse3
