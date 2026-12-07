@@ -22,6 +22,7 @@
  */
 
 #include "prismafs.h"
+#include <stdarg.h>
 #include <ncurses.h>
 
 #define MAX_SESSIONS 512
@@ -385,6 +386,378 @@ static void scan_sessions(void)
         selected = nsessions > 0 ? nsessions - 1 : 0;
 }
 
+/* ncurses helpers for messages, confirms, and text input */
+// ---------------------------------------------------------
+
+// shows text on last row, waits for any key
+static void message(const char *text)
+{
+    int maxy, maxx;
+
+    getmaxyx(stdscr, maxy, maxx); // current terminal size
+
+    move(maxy - 1, 0); // cursor to last row
+    clrtoeol(); // clear from there
+    attron(A_BOLD);
+
+    mvprintw( maxy - 1, 0
+            , "%.*s  (press any key)"
+            , maxx > 20 ? maxx - 20 : maxx
+            , text
+            );
+    
+    attroff(A_BOLD);
+    refresh();
+
+    curs_set(0); // hide cursor from blinking message 
+    getch(); // wait keypress
+}
+
+// wrapper to format string for message()
+static void message_fmt(const char *fmt, ...)
+{
+    char buf[512];
+    va_list ap;
+
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+
+    message(buf);
+}
+
+// format y/N prompt, return 1 on y/Y
+static int confirm_yn_fmt(const char *fmt, ...)
+{
+    char buf[256];
+    va_list ap;
+
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+
+    int maxy, maxx;
+    getmaxyx(stdscr, maxy, maxx);
+
+    move(maxy - 1, 0);
+    clrtoeol();
+
+    mvprintw( maxy - 1, 0
+            , "%.*s"
+            , maxx - 1
+            , buf
+            );
+    
+    refresh();
+
+    int ch = getch();
+
+    return ch == 'y' || ch == 'Y';
+}
+
+// one line (insert at the end)editor on last row. return 0 on Esc (cancel)
+static int prompt_string(const char *label, const char *initial, char *out, size_t outsz)
+{
+    int maxy, maxx;
+
+    getmaxyx(stdscr, maxy, maxx);
+
+    int row = maxy - 1;
+
+    char buf[PATH_MAX];
+
+    // caller provided text into edit buffer or empty string if NULL
+    snprintf(buf, sizeof(buf), "%s", initial ? initial : "");
+
+    // for tracking cusor position in buf
+    int len = (int)strlen(buf);
+
+    curs_set(1); // visible
+
+    int accepted = 1;
+
+    // once per key input loop
+    for (;;) 
+    {
+        move(row, 0);
+        clrtoeol();
+
+        // print label and contents of buf
+        // cuts off after maxx-1 columns
+        mvprintw(row, 0, "%.*s%s", maxx - 1, label, buf);
+
+        // cursor after printed row
+        move( row
+            , (int)strlen(label) + len < maxx - 1 ? (int)strlen(label) + len : maxx - 1);
+        
+        refresh();
+
+        int ch = getch(); // wait key input
+
+        // ENTER - exit loop keeping accepted = 1
+        if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) 
+        {
+            break;
+        } 
+         // ESC - cancel, exit, accepted 0
+         else if (ch == 27) {
+            accepted = 0;
+            break;
+        } 
+         else if (ch == KEY_BACKSPACE || ch == 127 || ch == 8) {
+            if (len > 0)
+                buf[--len] = '\0';
+        } 
+         // if still space in buffer, append typed character
+         else if (ch >= 32 && ch < 127 && (size_t)len < sizeof(buf) - 1) 
+          {
+            buf[len++] = (char)ch;
+            buf[len] = '\0';
+        }
+    }
+
+    curs_set(0);
+
+    // final buffer into callers out
+    if (accepted)
+        snprintf(out, outsz, "%s", buf);
+
+    return accepted;
+}
+
+// scrolling text viewer for complete diff output
+static void pager(const char *text)
+{
+    char *buf = strdup(text);
+
+    if (!buf)
+        return;
+
+    int maxlines = 2;
+
+    // count lines in buf text
+    for (const char *p = buf; *p; p++)
+        if (*p == '\n')
+            maxlines++;
+
+    // allocate array of char* pointers for each line
+    char **lines = malloc(sizeof(char *) * (size_t)maxlines);
+
+    if (!lines) {
+        free(buf);
+        return;
+    }
+
+    int n = 0;
+    char *line = buf;
+
+    // loop line by line
+    while (line && *line && n < maxlines) 
+    {
+        // next newline at current position
+        char *nl = strchr(line, '\n');
+
+
+        if (nl)
+            *nl = '\0'; // replace to terminate line
+
+        lines[n++] = line; // pointer to start of that line
+        line = nl ? nl + 1 : NULL; // advance to next one, or NULL if none
+    }
+
+    int off = 0;
+    int maxy, maxx;
+
+    getmaxyx(stdscr, maxy, maxx);
+
+    // available rows (terminal height - top row - bottom help row)
+    int body = maxy > 2 ? maxy - 2 : 1;
+
+    int ch;
+
+    // display & input loop
+    do {
+        erase();
+
+        // print starting at offset up to body rows, trunc to maxx-1 to
+        // avoid wrapping
+        for ( int i = 0; i < body && off + i < n; i++ )
+            mvprintw( i, 0, "%.*s", maxx - 1, lines[off + i] );
+
+        attron(A_DIM);
+
+        // help bar - last row
+        mvprintw( maxy - 1
+                , 0
+                , "%.*s"
+                , maxx - 1
+                , "up/down or j/k: scroll   q/enter: back"
+                );
+        
+        attroff(A_DIM);
+        refresh();
+
+        ch = getch(); 
+
+        if ((ch == KEY_DOWN || ch == 'j') && off + body < n)
+            off++;
+
+        if ((ch == KEY_UP || ch == 'k') && off > 0)
+            off--;
+
+    } // until quit, Esc, or Enter
+     while (  ch != 'q' 
+            && ch != 27 
+             && ch != '\n' 
+              && ch != '\r' 
+               && ch != KEY_ENTER
+            );
+
+    free(lines);
+    free(buf);
+}
+
+/* Actions- session commands from main screen */
+
+// re-runs the diff for the selected session and shows it full-screen via pager()
+static void show_full_diff(session_t *s)
+{
+    dcounts_t dc;
+    char *text = capture_diff(s -> dir, &dc);
+
+    if (!text)
+        return;
+
+    pager(text);
+    free(text);
+}
+
+// tar destprompt. calls export_command() 
+static void do_export(session_t *s)
+{
+    char default_path[PATH_MAX];
+    char *home = getenv("HOME");
+
+    snprintf( default_path
+            , sizeof(default_path)
+            , "%s/%s.tar"
+            , home ? home : "/tmp"
+            , s -> name[0] ? s -> name : "session"
+            );
+
+    char dest[PATH_MAX];
+
+    if ( !prompt_string( "Export to (tar path): "
+                       , default_path
+                       , dest
+                       , sizeof(dest) )
+        )
+
+        return;
+
+    char dest_abs[PATH_MAX];
+
+    if ( expand_tilde( dest
+                     , dest_abs
+                     , sizeof(dest_abs)) != 0 || dest_abs[0] == '\0'
+        ) {
+            message("Invalid destination path.");
+        
+        return;
+    }
+
+    // acting as argv array for export_command(), ie:
+    // prismafs-tui export -o <dest_abs> <session_dir>
+    char *export_argv[] = { (char *)"prismafs-tui"
+                          , (char *)"export"
+                          , (char *)"-o"
+                          , dest_abs
+                          , s -> dir 
+                          };
+
+    int devnull = open("/dev/null", O_WRONLY);
+
+    fflush(stdout);
+    fflush(stderr);
+
+    int saved_out = dup(STDOUT_FILENO);
+    int saved_err = dup(STDERR_FILENO);
+
+    if (devnull >= 0) 
+    {
+        dup2(devnull, STDOUT_FILENO);
+        dup2(devnull, STDERR_FILENO);
+    }
+
+    // 5 = arg num from *export_argv
+    int rc = export_command( 5, export_argv );
+
+    fflush(stdout);
+    fflush(stderr);
+    dup2(saved_out, STDOUT_FILENO);
+    dup2(saved_err, STDERR_FILENO);
+    close(saved_out);
+    close(saved_err);
+
+    if (devnull >= 0)
+        close(devnull);
+
+    if (rc == 0)
+        message_fmt("Exported to %s", dest_abs);
+    else
+        message("Export failed, see terminal after quitting for details.");
+}
+
+// confirmation and call to discard_command() 
+static void do_discard(session_t *s)
+{
+    if (s -> mounted) 
+    {
+        message("Session looks mounted, unmount it first.");
+
+        return;
+    }
+
+    if ( !confirm_yn_fmt( "Discard '%s'? This permanently deletes it. (y/N) "
+                        , s -> name[0] ? s -> name : s -> dir) )
+        return;
+
+    char *discard_argv[] = { (char *)"prismafs-tui"
+                           , (char *)"discard"
+                           , (char *)"-y"
+                           , s -> dir 
+                           };
+
+    int devnull = open("/dev/null", O_WRONLY);
+
+    fflush(stdout);
+    fflush(stderr);
+
+    int saved_out = dup(STDOUT_FILENO);
+    int saved_err = dup(STDERR_FILENO);
+
+    if (devnull >= 0) 
+    {
+        dup2(devnull, STDOUT_FILENO);
+        dup2(devnull, STDERR_FILENO);
+    }
+
+    discard_command(4, discard_argv);
+
+    fflush(stdout);
+    fflush(stderr);
+    dup2(saved_out, STDOUT_FILENO);
+    dup2(saved_err, STDERR_FILENO);
+    close(saved_out);
+    close(saved_err);
+
+    if (devnull >= 0)
+        close(devnull);
+
+    scan_sessions();
+    message("Session discarded.");
+}
+
 /* MAIN SCREEN: */
 
 static void draw(void)
@@ -408,7 +781,8 @@ static void draw(void)
     attroff(A_BOLD);
 
     int list_top = 2; // list top starts 2 rows down
-    int list_rows = maxy - list_top - 1; // last row help bar
+    int detail_block = 5; // separator and 4 info lines
+    int list_rows = maxy - list_top - detail_block - 1; // last row help bar, above detail block
 
     if (list_rows < 1)
         list_rows = 1;
@@ -479,11 +853,51 @@ static void draw(void)
             if (idx == selected)
                 attroff(A_REVERSE);
         }
+
+        // details: below list extra info for current selected session
+        session_t *sel = &sessions[selected];
+        int d = maxy - detail_block - 1;
+
+        mvhline(d, 0, '-', maxx);
+        mvprintw( d + 1
+                , 0
+                , "Created: %-28s Mounted: %s"
+                , sel -> created
+                , sel -> mounted ? "yes" : "no"
+                );
+
+        mvprintw( d + 2
+                , 0
+                , "Base: %.*s%s"
+                , maxx - 7
+                , sel -> base_first
+                , sel -> base_count > 1 ? " (+more)" : ""
+                );
+
+        mvprintw( d + 3
+                , 0
+                , "Mountpoint: %.*s"
+                , maxx - 13
+                , sel -> mountpoint[0] ? sel -> mountpoint : "(never recorded)"
+                );
+
+        mvprintw( d + 4
+                , 0
+                , "Desc: %.*s"
+                , maxx - 7
+                , sel -> description[0] ? sel -> description : "(none)"
+                );
     }
 
     attron(A_DIM);
-    mvprintw(maxy - 1, 0, "%.*s", maxx - 1,
-              "j/k or up/down: move   r: rescan   q: quit");
+
+    mvprintw( maxy - 1
+            , 0
+            , "%.*s"
+            , maxx - 1
+            , "j/k or up/down: move   enter: full diff   e: export   d: discard   r: rescan   q: quit"
+            );
+
     attroff(A_DIM);
 
     refresh();
@@ -607,16 +1021,39 @@ int main(int argc, char **argv)
         case 'k':
             if (selected > 0)
                 selected--;
+
             break;
 
         case KEY_DOWN:
         case 'j':
             if (selected < nsessions - 1)
                 selected++;
+
             break;
 
         case 'r':
             scan_sessions();
+            break;
+
+        case '\n':
+        case '\r':
+        case KEY_ENTER:
+            if (nsessions > 0)
+                show_full_diff(&sessions[selected]);
+
+            break;
+
+        case 'e':
+            if (nsessions > 0)
+                do_export(&sessions[selected]);
+
+            break;
+
+        case 'd':
+        case KEY_DC:
+            if (nsessions > 0)
+                do_discard(&sessions[selected]);
+                
             break;
 
         default:
