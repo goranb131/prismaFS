@@ -1,11 +1,40 @@
-.TH PRISMAFS 1 "November 2026" "PrismaFS 2.0.0" "User Commands"
+.TH PRISMAFS 1 "December 2026" "PrismaFS 2.0.0" "User Commands"
 .SH NAME
 prismafs \- lightweight, layered filesystem 
 .SH SYNOPSIS
 .B prismafs
-[\-c \fIconfig\fR] [\-v | \-h] <mountpoint>
+[\-c \fIconfig\fR] [\-n \fIname\fR] [\-\-desc \fIdescription\fR] [\-v | \-h] <mountpoint>
 .br
 .B prismafs init
+.br
+.B prismafs ns
+[\-c \fIconfig\fR] [\-n \fIname\fR] [\-\-desc \fIdescription\fR] <path> [\-\-] <command> [args...]
+.br
+.B prismafs shell
+[\-c \fIconfig\fR] [\-n \fIname\fR] [\-\-desc \fIdescription\fR] <mountpoint>
+.br
+.B prismafs export
+[\-o \fIarchive.tar\fR] <session\-dir>
+.br
+.B prismafs import
+<archive.tar> <dest\-dir>
+.br
+.B prismafs diff
+<session\-dir>
+.br
+.B prismafs replay
+<session\-dir> <target\-dir>
+.br
+.B prismafs keygen
+.br
+.B prismafs sign
+<session\-dir>
+.br
+.B prismafs verify
+<session\-dir> [\-k \fIpubkey\-file\fR]
+.br
+.B prismafs discard
+[\-y] <session\-dir>
 .SH DESCRIPTION
 .B PrismaFS
 is a lightweight, layered filesystem. It allows users to overlay base filesystems with session-specific layers for experimentation, isolation, and flexibility.
@@ -29,6 +58,50 @@ any other relative path is rejected.
 Interactively prompt for session and base directory, create session directory, and write
 .IR ~/.config/prismafs/default.conf .
 Exits without mounting. Any following mounts then need no flags or environment variables.
+.TP
+.B ns
+Linux only. Runs <command> with layered view bind-mounted over <path> - inside private, unprivileged mount and user namespace (nothing outside this namespace can see it). Mount and session options as in main command (see
+.B OPTIONS
+below). On macOS/FreeBSD it exits.
+.TP
+.B shell
+Mount PrismaFS at <mountpoint> and start interactive subshell with active mount. On exit, you will be prompted to keep or discard the session.
+.TP
+.B export
+Pack session layer directory and belonging
+.I .prismafs-session
+manifest into tar archive at
+.IR archive.tar " (default: " <session\-dir>.tar ")."
+.TP
+.B import
+Unpack previously exported tar archive back to <dest\-dir> as session directory with belonging manifest.
+.TP
+.B diff
+Compare session layer vs recorded base layer(s) and print added/removed/modified files and permission/ownership changes.
+.TP
+.B replay
+Permanently apply session changes to <target\-dir> (merges session layer into actual directory outside PrismaFS).
+.TP
+.B keygen
+Generates local Ed25519 identity (keypair) for signing and verifying sessions, stored at
+.IR ~/.config/prismafs/ .
+.TP
+.B sign
+Signs session manifest with local identity created via
+.BR keygen ,
+recording signature that
+.B verify
+can check later on.
+.TP
+.B verify
+Checks session signature using signer's public key.
+.I pubkey\-file
+If ommitted, default is local identity public key.
+.TP
+.B discard
+Permanently delete session layer directory and manifest from disk.
+.B \-y
+skips interactive confirmation prompt.
 
 .SH OPTIONS
 .TP
@@ -37,7 +110,22 @@ Load layer configuration from
 .I config
 instead of environment variables. See
 .B CONFIG FILE
-below.
+below. Accepted by main mount command,
+.BR ns ,
+and
+.BR shell .
+.TP
+.B \-n \fIname\fR
+Name this session. Only recorded into the manifest on the session's first mount. Accepted by the main mount command,
+.BR ns ,
+and
+.BR shell .
+.TP
+.B \-\-desc \fIdescription\fR
+Short description for this session (with session name). Accepted by main mount command,
+.BR ns ,
+and
+.BR shell .
 .TP
 .B \-v
 Displays the current version of PrismaFS and exits.
@@ -46,12 +134,12 @@ Displays the current version of PrismaFS and exits.
 Displays this help message and exits.
 
 .SH CONFIG FILE
-Plain-text file with one directive per line. Lines beginning with
+Plain-text file (one directive per line). Lines beginning with
 .B #
 are comments. Empty lines are ignored.
 .TP
 .B session \fI<path>\fR
-Directory used for session-specific writes (required once).
+Directory used for session context writes (required once).
 .TP
 .B base \fI<path>\fR
 Base layer directory (required at least once). Multiple
@@ -72,10 +160,10 @@ Used when no
 flag provided (fallback).
 .TP
 .B SESSION_LAYER_DIR
-Defines the directory used for session-specific layers.
+Defines the directory used for session's layers.
 .TP
 .B BASE_LAYER_DIRS
-Comma-separated list of base directories to use as layers.
+List of base directories to use as layers.
 
 .SH EXAMPLES
 Create config interactively, then mount with no flags:
@@ -107,6 +195,43 @@ Display the PrismaFS version:
 .nf
     prismafs -v
 .fi
+
+Interactive session subshell (keep or discard on exit):
+.nf
+    prismafs shell -c ~/.config/prismafs/dev.conf /tmp/prismafs_mount
+.fi
+
+Run a single command inside a private mount namespace (Linux only):
+.nf
+    prismafs ns -n demo /home/alice -- ./build.sh
+.fi
+
+Review what changed in session before export or discard:
+.nf
+    prismafs diff /tmp/session
+    prismafs export -o ~/demo.tar /tmp/session
+    prismafs discard -y /tmp/session
+.fi
+
+Sign and later verify session:
+.nf
+    prismafs keygen
+    prismafs sign /tmp/session
+    prismafs verify /tmp/session
+.fi
+
+.SH SEE ALSO
+.B prismafs-tui
+ncurses browser for sessions for sessions root (default
+.IR ~/.local/share/prismafs/sessions ,
+override with
+.B \-d
+or
+.BR PRISMAFS_SESSIONS_DIR ).
+Lists sessions - size, mount status and diff summary. Reuses
+.BR diff ", " export ", and " discard
+for selected session. Build it with
+.IR "make tui" .
 
 .SH AUTHOR
 Goran Bunic
